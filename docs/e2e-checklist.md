@@ -45,7 +45,11 @@ Check on the staging bot from a phone; in the gateway log each case is one `conv
 | comment as a reply to an agent answer + a link | one prompt in the replied session |
 | plain text | the prompt goes out ≈1 s after sending |
 | text, then `/stop` or a button click right after | the text reaches the agent before the command runs |
-| audio file or sticker shared with a comment | not merged by design: the comment goes alone, the audio goes through ASR, the sticker is ignored |
+| audio file (m4a/mp3) shared with a comment | one prompt: the comment + «🎤 Расшифровка …» + the file as an attachment in `uploads/<date>/` |
+| audio file whose transcript is over 4096 characters (≈ 5+ minutes of speech) | the echo is cut with «…это начало», the agent gets the whole transcript |
+| wav recording sent as a file (document, `audio/wav`) | an attachment + «🎤 Расшифровка …», like an m4a |
+| comment + audio file over 20 MB | «Файл больше 20 МБ…» in the chat; the agent gets the comment + `[Файл «…» не передан: больше 20 МБ…]` |
+| sticker shared with a comment | the comment goes alone, the sticker is ignored |
 | `kubectl rollout restart` right after sending a text | the text still reaches the agent (or `pending messages not delivered on shutdown` in the log) |
 
 Not covered here: AC3/12/14/16/17 (covered by integration tests and `npm run test:adapters` in the connector), real Telegram HTML acceptance and rate limits, real `TG_PROXY`.

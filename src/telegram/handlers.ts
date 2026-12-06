@@ -29,7 +29,7 @@ export function isBotCommand(text: string, botUsername: string): boolean {
   return cmd !== null && KNOWN_COMMANDS.has(cmd[0]);
 }
 
-/** An update that `Media` collects into the chat's next prompt: a text prompt or a photo/document/video. */
+/** An update that `Media` collects into the chat's next prompt: a text prompt or a photo/document/video/audio file. */
 function collectable(gw: Gateway, ctx: Context): boolean {
   const m = ctx.message;
   if (!m) return false;

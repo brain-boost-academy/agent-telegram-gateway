@@ -70,7 +70,13 @@ export const T = {
   noAccess: "Нет доступа",
   asrFailed: "Не удалось распознать",
   asrOff: "Распознавание голоса не настроено",
+  asrFailedFileSent: "Не удалось распознать — агенту передан сам файл",
+  echoTruncated: "…это начало, агенту ушла вся расшифровка",
+  transcriptHeader: (name: string) => `🎤 Расшифровка «${name}» (автоматическая, возможны ошибки):`,
+  transcriptAsFile: (name: string, txt: string) => `🎤 Расшифровка «${name}» длинная — сохранена файлом ${txt} (автоматическая, возможны ошибки)`,
   tooBigDownload: "Файл больше 20 МБ — Telegram не даёт боту его скачать.",
+  /** In the prompt text, in place of a file the gateway could not download. */
+  tooBigInPrompt: (name: string) => `[Файл «${name}» не передан: больше 20 МБ, Telegram не даёт боту его скачать]`,
   tooBigForAgent: "Файл слишком большой для агента.",
   uploadFailed: "Не удалось передать файл агенту.",
   armPrompt: "✍️ Напишите ответ одним сообщением",

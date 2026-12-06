@@ -7,7 +7,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { freshDb, type TestDb } from "../helpers/db.ts";
-import { callbackUpdate, FakeConnector, makeConnector, OWNER, SESSION, startGateway, textUpdate, until, voiceUpdate, type Harness } from "../helpers/harness.ts";
+import { audioUpdate, callbackUpdate, FakeConnector, makeConnector, OWNER, SESSION, startGateway, textUpdate, until, voiceUpdate, type Harness } from "../helpers/harness.ts";
 
 let db: TestDb;
 let h: Harness;
@@ -190,6 +190,21 @@ test("armed: «/tmp/report.txt» (not a bot command) is the answer", async () =>
   await h.feed(textUpdate(OWNER, "/tmp/report.txt"));
   const r = await c.waitFor("elicitation.respond", (p: { request_id: string }) => p.request_id === "e8");
   assert.deepEqual((r.payload as { content: unknown }).content, { question_0_custom: "/tmp/report.txt" });
+});
+
+test("armed + audio file → collected as a prompt with the file (like a photo), not an answer", async () => {
+  c.send("elicitation.request", elicitation("e20"));
+  await c.waitFor("delivered", (p: { id: string }) => p.id === "req:e20");
+  await h.feed(callbackUpdate(OWNER, h.tg.buttons(/Какой цвет/).find((b) => b.text === "✍️ Свой вариант")!.data));
+  h.tg.files.set("arm-a1", Buffer.from("m4a"));
+  h.asr.reply = { status: 200, text: "оранжевый" };
+  await h.feed(audioUpdate(OWNER, "arm-a1"));
+  const p = await c.waitFor("conversation.prompt", (x: { text?: string; attachments?: string[] }) => (x.text ?? "").endsWith("\nоранжевый") && x.attachments?.length === 1);
+  assert.ok(p);
+  assert.equal(c.received("elicitation.respond", (x: { request_id: string }) => x.request_id === "e20").length, 0);
+  assert.ok(h.app.gw.arming.get(OWNER.id), "still armed: the next text answers");
+  await h.feed(textUpdate(OWNER, "Green"));
+  await c.waitFor("elicitation.respond", (x: { request_id: string }) => x.request_id === "e20");
 });
 
 test("re-rendering a form (multi-select toggles) does not insert new callback rows", async () => {

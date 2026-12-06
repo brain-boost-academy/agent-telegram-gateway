@@ -20,6 +20,7 @@ import {
 } from "@brain-boost-academy/agent-protocol";
 import { App } from "../../src/app.ts";
 import type { Timings } from "../../src/gateway.ts";
+import { TG_TEXT_LIMIT, visibleLength } from "../../src/telegram/markdown.ts";
 import type { TestDb } from "./db.ts";
 
 export const TOKEN = "123456:TEST-TOKEN";
@@ -70,6 +71,11 @@ export class FakeTelegram {
       return { ok: false, error_code: f.code, description: f.description } as never;
     }
     const ok = (result: unknown) => ({ ok: true, result }) as never;
+    // like Telegram: an over-long text is refused, not cut
+    if ((method === "sendMessage" || method === "editMessageText") && visibleLength(String(p.text ?? "")) > TG_TEXT_LIMIT) {
+      call.failed = true;
+      return { ok: false, error_code: 400, description: "Bad Request: message is too long" } as never;
+    }
     switch (method) {
       case "sendMessage":
       case "sendDocument":
@@ -264,6 +270,18 @@ export function voiceUpdate(u: TgUser, fileId: string, size = 1000): Update {
   return { update_id: updateId++, message: { ...msgBase(u), voice: { file_id: fileId, file_unique_id: `u${fileId}`, duration: 3, mime_type: "audio/ogg", file_size: size } } } as unknown as Update;
 }
 
+/** An audio file (mp3/m4a: Telegram delivers these as `audio` even when sent «as a file»). `name: ""` → no file_name. */
+export function audioUpdate(u: TgUser, fileId: string, o: { caption?: string; size?: number; name?: string } = {}): Update {
+  const name = o.name ?? "meeting.m4a";
+  const audio = { file_id: fileId, file_unique_id: `u${fileId}`, duration: 741, mime_type: "audio/mp4", ...(name ? { file_name: name } : {}), file_size: o.size ?? 1000 };
+  return { update_id: updateId++, message: { ...msgBase(u), audio, ...(o.caption ? { caption: o.caption } : {}) } } as unknown as Update;
+}
+
+export function documentUpdate(u: TgUser, fileId: string, o: { name: string; mime: string; size?: number; caption?: string }): Update {
+  const document = { file_id: fileId, file_unique_id: `u${fileId}`, file_name: o.name, mime_type: o.mime, file_size: o.size ?? 1000 };
+  return { update_id: updateId++, message: { ...msgBase(u), document, ...(o.caption ? { caption: o.caption } : {}) } } as unknown as Update;
+}
+
 export function photoUpdate(u: TgUser, fileId: string, o: { caption?: string; group?: string } = {}): Update {
   return {
     update_id: updateId++,
@@ -365,6 +383,8 @@ export class FakeConnector {
       }
       return;
     }
+    // like the connector: a prompt takes the blobs it references, so they stop counting against maxOpen (16)
+    if (env.type === "conversation.prompt") for (const id of (env.payload as { attachments?: string[] }).attachments ?? []) this.blobs.take(id);
     const h = this.handlers[env.type as RequestType] as Handler<RequestType> | undefined;
     if (!h) return;
     const out = await h(env.payload as never);

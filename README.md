@@ -163,17 +163,36 @@ and logged at start). A release bumps `package.json` and `package-lock.json` (`n
   `text` = the texts and file captions in arrival order, joined with a blank line. Two messages that reply to different
   messages are not merged (each goes to its own session); a reply plus a plain message go to the replied session.
   Every prompt is therefore sent up to 1 s after the user's last message.
-  - Merged: text, photo, document, video, album items, file captions.
-  - At most 256 KB of text and 10 files per prompt; a message that would pass that starts the next prompt.
-  - Not merged: voice, audio files and video notes (they go through ASR as before, and first send what was collected as
-    its own prompt); stickers, locations, contacts are ignored (they also send what was collected first). A command,
+  - Merged: text, photo, document, video, audio files, album items, file captions.
+  - At most 256 KB of text and 10 files per prompt (an audio file counts as two: its transcript may become a second
+    blob, and the connector keeps at most 16 blobs open); a message that would pass that starts the next prompt.
+  - Not merged: voice and video notes (they go through ASR only, and first send what was collected as its own prompt);
+    stickers, locations, contacts are ignored (they also send what was collected first). A command,
     an answer to an agent question or a button click also sends what was collected before it runs.
   - On shutdown the gateway sends what is collected, waiting at most 4 s (`stopFlushMs`); what did not make it is
     logged as `pending messages not delivered on shutdown` (collected chats and messages, plus chats whose updates were
     still being processed).
 - Inbound files: the gateway uploads each file with `sendBufferBlob` (≤ 20 MB) and waits for `blob.stored`, then sends
   `conversation.prompt {attachments:[blob_id…], text}` for the collected messages. If any file fails, the user gets the
-  error and nothing from that collection is sent.
+  error and nothing from that collection is sent, except a file over 20 MB (Bot API download limit): it is left out, the
+  user gets «Файл больше 20 МБ…» and the prompt text says `[Файл «<name>» не передан: больше 20 МБ…]` in its place
+  (nothing is sent when no text or other file is left).
+  All files of a collection are downloaded (and audio transcribed) first, then uploaded back to back: a failed download
+  leaves no blob open at the connector (it keeps at most 16, untaken ones for 30 min). Meanwhile the collection is held
+  in memory, up to 10 × 20 MB per chat.
+- Audio files (Telegram `audio`: mp3/m4a, also when sent «as a file»; and documents with an `audio/*` type: wav, opus…
+  from recorder apps) are attachments **and** go through ASR: the
+  transcript is appended to the prompt text as `🎤 Расшифровка «<name>» (автоматическая, возможны ошибки):\n<text>`, or,
+  above 48 KB (`TRANSCRIPT_INLINE_MAX_BYTES`), sent as its own `<name>.txt` attachment with a one-line note in the text.
+  An ASR failure or timeout only drops the transcript: the user gets «Не удалось распознать — агенту передан сам файл»
+  and the file still goes. Without `ASR_BASE_URL` the file goes alone. The «🎤» echo and that notice are sent only once
+  every file of the collection is with the connector. An audio file without a name is called
+  `audio_<date>_<file_unique_id>.<ext from its type>`.
+  An audio file never answers an agent question waiting for a typed answer («Свой вариант»): it is collected like a
+  photo (only a text or a voice note answers).
+- The «🎤 text» echo of a voice note or audio file fits one Telegram message: a longer transcript is cut, with a note
+  that the agent got all of it. A failed echo is logged (`voice echo failed`) and never stops the prompt (before 0.4.0
+  a transcript over 4096 characters failed the echo and silently lost the prompt).
 - Elicitation answers: `{action:"accept", content:{<key>: const}}` or `{<key>_custom: text}` for «Свой вариант»;
   multi-select sends an array of consts; «Отмена» sends `{action:"cancel"}`. Form fields are asked in `properties` order.
 - `prompt.accepted.queued_position > 0` is shown as «⏳ в очереди: N».
