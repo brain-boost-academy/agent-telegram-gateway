@@ -60,6 +60,11 @@ export function interruptedStatusHtml(stepCount: number, elapsedMs: number): str
   return `⚠️ прервано · ${steps(stepCount)} · ${duration(elapsedMs)}`;
 }
 
+/** Status of a turn that never started: its session is gone (protocol 1.4.0, session.lost). */
+export function lostStatusHtml(elapsedMs: number): string {
+  return `⚠️ сессия удалена · ${duration(elapsedMs)}`;
+}
+
 export function errorStatusHtml(message: string, elapsedMs: number, stepCount: number): string {
   return `❌ ошибка · ${steps(stepCount)} · ${duration(elapsedMs)}\n${escapeHtml(truncate(message, 1000))}`;
 }

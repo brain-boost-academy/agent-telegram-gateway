@@ -36,7 +36,7 @@ export function errorText(err: unknown): string {
       case "agent_unavailable":
         return "⚠️ Агент недоступен.";
       case "unknown_session":
-        return "⚠️ Сессия не найдена.";
+        return "⚠️ Сессия не найдена — возможно, её история удалена.";
       case "session_busy":
         return "⚠️ Сессия занята.";
       case "too_large":

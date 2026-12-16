@@ -111,7 +111,7 @@ Every test file starts with a `protects=…; fails_when=…; no_claim=…` card.
 ## Protocol dependency (D13)
 
 `package.json` pins the protocol release tgz from the public connector repo:
-`https://github.com/brain-boost-academy/agent-websocket-connector/releases/download/protocol-v1.3.0/brain-boost-academy-agent-protocol-1.3.0.tgz`.
+`https://github.com/brain-boost-academy/agent-websocket-connector/releases/download/protocol-v1.4.0/brain-boost-academy-agent-protocol-1.4.0.tgz`.
 To move to a new protocol version, run `npm install <new release URL>` and commit `package.json` and `package-lock.json`.
 For local work against an unreleased protocol, temporarily install the sibling checkout
 (`npm install ../agent-websocket-connector/packages/protocol`) and do not commit that change.
@@ -145,6 +145,10 @@ and logged at start). A release bumps `package.json` and `package-lock.json` (`n
 - Send `sync` after every `welcome` (running turns with `text_so_far`, `steps`, `current_tool`, `started_at`; all pending
   permission/elicitation requests). Pending requests missing from `sync` are treated as closed (old buttons answer
   «Запрос уже закрыт»).
+- A bound session whose history is gone (protocol ≥ 1.4.0): the connector starts a new session, rebinds the
+  conversation and sends durable `session.lost`. The gateway removes the status of the turn that never started
+  (`turn_id`) and asks «Отправить в новую сессию» / «Отменить» (`session.lost.respond`); `session.lost.resolved` edits
+  the question. An older connector keeps sending `turn.error` for every prompt to such a session.
 - Send `session.state` for the owner conversation after any binding/mode/busy change and include it in `sync.conversations`;
   `/mode` buttons come only from the latest `modes`; `current_mode_update` updates the current mode.
 - Every `session.update` of a turn carries `turn_id`; `turn.started` before the first update (otherwise the status is

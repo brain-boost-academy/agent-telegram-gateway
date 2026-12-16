@@ -16,6 +16,7 @@ import {
   type PermissionParams,
   type PermOption,
 } from "./permissions.ts";
+import { LOST_LABEL, resolvedSessionLostHtml, sessionLostHtml, type SessionLostAction } from "./session-lost.ts";
 import { T } from "./texts.ts";
 import { editHtml, sendHtml } from "./tg.ts";
 
@@ -23,17 +24,20 @@ import { editHtml, sendHtml } from "./tg.ts";
 export type Click = { chatId: number; fromId: number; messageId: number; answer: (text?: string) => Promise<void> };
 
 type PermView = { connectorId: string; requestId: string; chatId: number; messageId: number; title: string; options: PermOption[] };
+type LostView = { connectorId: string; requestId: string; chatId: number; messageId: number; payload: PayloadOf<"session.lost"> };
 type FormView = { connectorId: string; requestId: string; chatId: number; messageId: number; form: Form; session: SessionRef };
 /** Our answer to a request; fire-and-forget on the wire, so kept until the connector confirms with `*.resolved`. */
 type Answer =
   | { type: "permission.respond"; payload: PayloadOf<"permission.respond"> }
-  | { type: "elicitation.respond"; payload: PayloadOf<"elicitation.respond"> };
+  | { type: "elicitation.respond"; payload: PayloadOf<"elicitation.respond"> }
+  | { type: "session.lost.respond"; payload: PayloadOf<"session.lost.respond"> };
 
-/** Permission requests and elicitation forms shown in Telegram (Flow 5, Flow 6, R6, R15). */
+/** Permission requests, elicitation forms and lost-session questions shown in Telegram (Flow 5, Flow 6, R6, R15, protocol 1.4.0). */
 export class Interactions {
   #gw: Gateway;
   #perms = new Map<string, PermView>();
   #forms = new Map<string, FormView>();
+  #lost = new Map<string, LostView>();
   /** connectorId → request_id → last answer sent (re-sent after a reconnect while the request is still pending). */
   #answers = new Map<string, Map<string, Answer>>();
 
@@ -68,6 +72,7 @@ export class Interactions {
       else link.peer.send(a.type, a.payload);
     }
     for (const [k, v] of this.#perms) if (v.connectorId === cid && !pending.has(v.requestId)) this.#perms.delete(k);
+    for (const [k, v] of this.#lost) if (v.connectorId === cid && !pending.has(v.requestId)) this.#lost.delete(k);
     for (const [k, v] of this.#forms) {
       if (v.connectorId !== cid || pending.has(v.requestId)) continue;
       this.#forms.delete(k);
@@ -127,6 +132,47 @@ export class Interactions {
     this.#perms.delete(this.#key(row.connector_id, r));
     await q.answer();
     await editHtml(this.#gw.api, q.chatId, q.messageId, resolvedPermissionHtml(toolTitle(params.toolCall), { by: "user", option }));
+  }
+
+  // ---------------- lost sessions (protocol 1.4.0) ----------------
+
+  async showSessionLost(connectorId: string, chatId: number, p: PayloadOf<"session.lost">): Promise<void> {
+    const actions: SessionLostAction[] = ["send", "cancel"];
+    const rows = [actions.map((a) => ({ label: LOST_LABEL[a], kind: "lost", payload: { r: p.request_id, a } }))];
+    const markup = await this.#gw.buttons.keyboard(connectorId, rows, TTL.request, { stable: true });
+    const m = await this.#gw.renderer.below(chatId, () => sendHtml(this.#gw.api, chatId, sessionLostHtml(p), { reply_markup: markup }));
+    this.#lost.set(this.#key(connectorId, p.request_id), { connectorId, requestId: p.request_id, chatId, messageId: m.message_id, payload: p });
+    // a reply to the question continues the new session
+    await this.#gw.recordSession(chatId, m.message_id, connectorId, p.session).catch(() => {});
+  }
+
+  async sessionLostResolved(connectorId: string, p: PayloadOf<"session.lost.resolved">): Promise<void> {
+    this.#gw.state(connectorId).pending.delete(p.request_id);
+    this.#resolved(connectorId, p.request_id);
+    const k = this.#key(connectorId, p.request_id);
+    const view = this.#lost.get(k);
+    if (!view) return;
+    this.#lost.delete(k);
+    const r = p.by === "user" ? { by: "user" as const, ...(p.action ? { action: p.action } : {}), elsewhere: true } : { by: "cancelled" as const };
+    await editHtml(this.#gw.api, view.chatId, view.messageId, resolvedSessionLostHtml(view.payload, r));
+  }
+
+  async onSessionLostClick(q: Click, row: CallbackRow): Promise<void> {
+    const { r, a } = row.payload as { r: string; a: SessionLostAction };
+    const link = this.#gw.registry.get(row.connector_id);
+    if (!link) return q.answer(T.offline);
+    const st = this.#gw.state(row.connector_id);
+    const pend = st.pending.get(r);
+    if (!pend || pend.kind !== "session_lost") {
+      await q.answer(T.closed);
+      await this.#gw.api.editMessageReplyMarkup(q.chatId, q.messageId).catch(() => {});
+      return;
+    }
+    this.#respond(link, { type: "session.lost.respond", payload: { request_id: r, action: a } });
+    st.pending.delete(r);
+    this.#lost.delete(this.#key(row.connector_id, r));
+    await q.answer();
+    await editHtml(this.#gw.api, q.chatId, q.messageId, resolvedSessionLostHtml(pend.payload, { by: "user", action: a }));
   }
 
   // ---------------- elicitation forms ----------------

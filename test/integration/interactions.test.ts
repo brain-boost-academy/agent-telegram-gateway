@@ -3,6 +3,8 @@
 //   unarmed text stays a prompt, «Отмена» → cancel, elicitation.resolved clears the form; callback_data ≤ 64 bytes (R15);
 // fails_when=wrong optionId/outcome is sent, buttons keep working after the request closed, the custom answer is sent under the wrong key,
 //   an unarmed message is taken as an answer, a /command while armed becomes the answer;
+//   session.lost (protocol 1.4.0): question with send/cancel buttons → session.lost.respond, resolved elsewhere/cancelled edits it,
+//   the status of the turn that never started is removed, a question from sync is shown;
 // no_claim=how real adapters map the answers back to tool results (connector side)
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -257,4 +259,75 @@ test("text after a question answered mid-turn is a new message below the form; t
     h.tg.of("editMessageText", OWNER.id).every((x) => x.payload.message_id !== answerAbove),
     "the answer above the form keeps its text",
   );
+});
+
+const NEW_SESSION = { agent_id: "claude", session_id: "sess-new", cwd: "/home/u/work" };
+const lost = (request_id: string, extra: Record<string, unknown> = {}) => ({
+  request_id,
+  conversation_ids: [chat],
+  lost: SESSION,
+  title: "Fix the build",
+  session: NEW_SESSION,
+  turn_id: `t-${request_id}`,
+  prompt_preview: "продолжай",
+  attachments: 2,
+  ...extra,
+});
+
+test("session.lost: the turn's status gives way to the question; «Отправить» → session.lost.respond send; message edited; closed after", async () => {
+  const before = h.tg.of("sendMessage", OWNER.id).length;
+  c.send("turn.started", { turn_id: "t-l1", conversation_ids: [chat], session: SESSION, origin: "text" });
+  await until(() => h.tg.of("sendMessage", OWNER.id).slice(before).some((x) => x.messageId !== undefined && /Работаю/.test(String(x.payload.text))), "status of the turn");
+  const status = h.tg.messageId(/Работаю/);
+  c.send("session.lost", lost("l1"));
+  await c.waitFor("delivered", (p: { id: string }) => p.id === "req:l1");
+  assert.equal(h.tg.of("deleteMessage", OWNER.id).at(-1)?.payload.message_id, status, "the status of the turn that never started is removed");
+  const text = h.tg.texts(OWNER.id).at(-1)!;
+  assert.match(text, /Сессия «Fix the build» больше не существует/);
+  assert.match(text, /<blockquote>продолжай<\/blockquote>/);
+  assert.match(text, /📎 2 файла/);
+  const btns = h.tg.buttons(/больше не существует/);
+  assert.deepEqual(btns.map((b) => b.text), ["📨 Отправить в новую сессию", "✖️ Отменить"]);
+  for (const b of btns) assert.ok(Buffer.byteLength(b.data) <= 64);
+  await h.feed(callbackUpdate(OWNER, btns[0]!.data, h.tg.messageId(/больше не существует/)));
+  const resp = await c.waitFor("session.lost.respond");
+  assert.deepEqual(resp.payload, { request_id: "l1", action: "send" });
+  assert.match(lastText()!, /📨 Отправлено в новую сессию$/);
+  await h.feed(callbackUpdate(OWNER, btns[1]!.data));
+  assert.equal(c.received("session.lost.respond").length, 1);
+  assert.equal(h.tg.of("answerCallbackQuery").at(-1)!.payload.text, "Запрос уже закрыт");
+  // a late update of that turn draws nothing
+  const sent = h.tg.of("sendMessage", OWNER.id).length;
+  c.send("turn.started", { turn_id: "t-l1", conversation_ids: [chat], session: SESSION, origin: "text" });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(h.tg.of("sendMessage", OWNER.id).length, sent);
+});
+
+test("session.lost: «Отменить» → cancel; resolved elsewhere and cancelled edit the message; no title → short id", async () => {
+  c.send("session.lost", lost("l2", { title: undefined, attachments: 0 }));
+  await c.waitFor("delivered", (p: { id: string }) => p.id === "req:l2");
+  assert.match(h.tg.texts(OWNER.id).at(-1)!, /Сессия <code>sess-1<\/code> больше не существует/);
+  assert.doesNotMatch(h.tg.texts(OWNER.id).at(-1)!, /📎/);
+  await h.feed(callbackUpdate(OWNER, h.tg.buttons(/больше не существует/)[1]!.data, h.tg.messageId(/больше не существует/)));
+  const resp = await c.waitFor("session.lost.respond", (p: { request_id: string }) => p.request_id === "l2");
+  assert.deepEqual(resp.payload, { request_id: "l2", action: "cancel" });
+  assert.match(lastText()!, /✖️ Сообщение отменено$/);
+
+  c.send("session.lost", lost("l3"));
+  await c.waitFor("delivered", (p: { id: string }) => p.id === "req:l3");
+  c.send("session.lost.resolved", { request_id: "l3", by: "user", action: "send" });
+  await until(() => /📨 Отправлено в новую сессию \(в другом окне\)$/.test(lastText()!), "resolved elsewhere");
+  c.send("session.lost", lost("l4"));
+  await c.waitFor("delivered", (p: { id: string }) => p.id === "req:l4");
+  c.send("session.lost.resolved", { request_id: "l4", by: "cancelled" });
+  await until(() => /✖️ Сообщение не отправлено$/.test(lastText()!), "cancelled");
+});
+
+test("session.lost pending in sync is shown and acked", async () => {
+  c.send("sync", { conversations: [], running_turns: [], pending: [{ kind: "session_lost", ...lost("l5") }] });
+  await c.waitFor("delivered", (p: { id: string }) => p.id === "req:l5");
+  assert.match(h.tg.texts(OWNER.id).at(-1)!, /больше не существует/);
+  await h.feed(callbackUpdate(OWNER, h.tg.buttons(/больше не существует/)[0]!.data, h.tg.messageId(/больше не существует/)));
+  const resp = await c.waitFor("session.lost.respond", (p: { request_id: string }) => p.request_id === "l5");
+  assert.equal((resp.payload as { action: string }).action, "send");
 });

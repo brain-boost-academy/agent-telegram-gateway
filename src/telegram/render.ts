@@ -3,7 +3,7 @@ import type { PayloadOf } from "@brain-boost-academy/agent-protocol";
 import type { SessionRef } from "../db/repo.ts";
 import { log } from "../log.ts";
 import { markdownToHtml, splitHtml } from "./markdown.ts";
-import { errorStatusHtml, finalStatusHtml, interruptedStatusHtml, liveStatusHtml, toolCallHtml, type PlanEntry } from "./status.ts";
+import { errorStatusHtml, finalStatusHtml, interruptedStatusHtml, liveStatusHtml, lostStatusHtml, toolCallHtml, type PlanEntry } from "./status.ts";
 import { editHtml, sendHtml } from "./tg.ts";
 
 type Obj = Record<string, unknown>;
@@ -245,6 +245,34 @@ export class Renderer {
     const v = this.#view(connectorId, chatId, p.turn_id, p.session, verbose);
     v.final = errorStatusHtml(p.message, Date.now() - v.startedAt, v.steps);
     await this.#finish(v);
+  }
+
+  /**
+   * session.lost (protocol 1.4.0): the turn never started (its session is gone) and gets no turn.ended/turn.error.
+   * Its status message is removed; anything it already drew stays, closed with a status that says why. A late
+   * turn.started for it is ignored.
+   */
+  async discard(connectorId: string, turnId: string): Promise<void> {
+    const k = this.#key(connectorId, turnId);
+    const v = this.#views.get(k);
+    if (!v) {
+      this.#ended.add(k);
+      if (this.#ended.size > 1000) this.#ended.delete(this.#ended.values().next().value!);
+      return;
+    }
+    if (weight(v.text) > 0 || v.tools.size > 0) {
+      v.final = lostStatusHtml(Date.now() - v.startedAt);
+      await this.#finish(v);
+      return;
+    }
+    clearTimeout(v.timer);
+    v.timer = undefined;
+    v.done = true;
+    await v.chain; // a flush in flight may still be sending the status
+    this.#views.delete(k);
+    this.#ended.add(k);
+    if (this.#ended.size > 1000) this.#ended.delete(this.#ended.values().next().value!);
+    if (v.statusId !== undefined) await this.#d.api.deleteMessage(v.chatId, v.statusId).catch((err) => log.debug("lost turn status not deleted", { err }));
   }
 
   /**

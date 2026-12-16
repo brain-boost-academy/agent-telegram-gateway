@@ -58,7 +58,8 @@ export type GatewayOpts = {
 
 type Pending =
   | { kind: "permission"; payload: PayloadOf<"permission.request"> }
-  | { kind: "elicitation"; payload: PayloadOf<"elicitation.request"> };
+  | { kind: "elicitation"; payload: PayloadOf<"elicitation.request"> }
+  | { kind: "session_lost"; payload: PayloadOf<"session.lost"> };
 
 /** Per-connector state that outlives a single WebSocket (R14): kept until the gateway process restarts. */
 export type ConnectorState = {

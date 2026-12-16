@@ -124,6 +124,8 @@ async function onCallback(gw: Gateway, ctx: Context): Promise<void> {
       return gw.interactions.onPermissionClick(q, row);
     case "elic":
       return gw.interactions.onElicitationClick(q, row);
+    case "lost":
+      return gw.interactions.onSessionLostClick(q, row);
     case "disarm":
       return gw.interactions.onDisarmClick(q, row);
     case "attach":

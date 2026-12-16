@@ -129,6 +129,11 @@ export class ConnectorEvents implements LinkHandler {
       case "elicitation.request":
         this.#gw.state(cid).pending.set(env.payload.request_id, { kind: "elicitation", payload: env.payload });
         return this.#durable(link, env, "elicitation.request", env.payload, () => this.#showRequest(cid, { kind: "elicitation", ...env.payload }));
+      case "session.lost":
+        this.#gw.state(cid).pending.set(env.payload.request_id, { kind: "session_lost", payload: env.payload });
+        return this.#durable(link, env, "session.lost", env.payload, () => this.#showRequest(cid, { kind: "session_lost", ...env.payload }));
+      case "session.lost.resolved":
+        return this.#gw.interactions.sessionLostResolved(cid, env.payload);
       case "permission.resolved":
         return this.#gw.interactions.permissionResolved(cid, env.payload);
       case "elicitation.resolved":
@@ -245,11 +250,19 @@ export class ConnectorEvents implements LinkHandler {
 
   async #showRequest(
     cid: string,
-    req: ({ kind: "permission" } & PayloadOf<"permission.request">) | ({ kind: "elicitation" } & PayloadOf<"elicitation.request">),
+    req:
+      | ({ kind: "permission" } & PayloadOf<"permission.request">)
+      | ({ kind: "elicitation" } & PayloadOf<"elicitation.request">)
+      | ({ kind: "session_lost" } & PayloadOf<"session.lost">),
   ): Promise<void> {
     const chat = await this.#ownerChat(cid, req.conversation_ids);
     if (req.kind === "permission") await this.#gw.interactions.showPermission(cid, chat, req);
-    else await this.#gw.interactions.showElicitation(cid, chat, req);
+    else if (req.kind === "elicitation") await this.#gw.interactions.showElicitation(cid, chat, req);
+    else {
+      // the turn that could not start gets no turn.ended/turn.error: its status gives way to the question
+      await this.#gw.renderer.discard(cid, req.turn_id);
+      await this.#gw.interactions.showSessionLost(cid, chat, req);
+    }
   }
 
   /**
@@ -322,7 +335,8 @@ export class ConnectorEvents implements LinkHandler {
     st.pending = new Map();
     for (const r of p.pending) {
       if (r.kind === "permission") st.pending.set(r.request_id, { kind: "permission", payload: r });
-      else st.pending.set(r.request_id, { kind: "elicitation", payload: r });
+      else if (r.kind === "elicitation") st.pending.set(r.request_id, { kind: "elicitation", payload: r });
+      else st.pending.set(r.request_id, { kind: "session_lost", payload: r });
     }
     await this.#gw.interactions.syncPending(link, new Set(st.pending.keys()));
     await this.#gw.renderer
@@ -336,7 +350,8 @@ export class ConnectorEvents implements LinkHandler {
     }
     for (const r of p.pending) {
       if (r.kind === "permission") await this.#durable(link, undefined, "permission.request", r, () => this.#showRequest(cid, r));
-      else await this.#durable(link, undefined, "elicitation.request", r, () => this.#showRequest(cid, r));
+      else if (r.kind === "elicitation") await this.#durable(link, undefined, "elicitation.request", r, () => this.#showRequest(cid, r));
+      else await this.#durable(link, undefined, "session.lost", r, () => this.#showRequest(cid, r));
     }
   }
 }
